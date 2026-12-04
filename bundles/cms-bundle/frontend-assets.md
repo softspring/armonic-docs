@@ -37,6 +37,12 @@ Register the bundle classes before building the asset map. Their extensions regi
 
 The application still needs to load its admin importmap entry and the published styles. Check missing imports in strict mode and load the relevant form theme. A registered path alone does not execute JavaScript in the page.
 
+## Bootstrap and optional libraries {#bootstrap-and-optional-libraries}
+
+The CMS admin scripts use Bootstrap 5 for modals and alerts. When the page already exposes a Bootstrap instance as `window.bootstrap`, the scripts use it. Otherwise, they import the `bootstrap` package once and expose it as `window.bootstrap` for the other CMS scripts. Load only one Bootstrap copy in the admin: a second copy registers the data API handlers again, and modals can open twice or keep their backdrop.
+
+The versions diff page needs the `jsondiffpatch` package. The CMS loads it only on that page. Webpack Encore still needs the package to build the admin entry. With AssetMapper, a missing importmap entry for `jsondiffpatch` only affects the diff page: it shows an error message, and the other admin pages keep working.
+
 ## Check the complete editor {#check-the-complete-editor}
 
 Verify the sidebar, field rendering, adding/removing/reordering modules, media modal, translated fields, live preview, and save action. Inspect network failures and browser errors when one widget is absent.
