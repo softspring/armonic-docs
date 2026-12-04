@@ -11,10 +11,16 @@ related:
 
 # Install Armonic in Sylius {#install-sylius-project}
 
-Armonic provides an integration package for editorial pages alongside a Sylius shop. This guide records the installation requirements and the current compatibility limit of the **6.0** integration.
+Armonic provides an integration package for editorial pages alongside a Sylius shop. The `softspring/cms-sylius-bundle` package adds the CMS and media administration to the Sylius admin.
 
-> [!IMPORTANT]
-> Installation and database migrations have been verified on Sylius 2.3, but the CMS administration is not currently usable there: its templates still depend on the older Sylius admin layout and `sylius_template_event` function. Do not treat Composer compatibility with `sylius/ui-bundle:^2.0` as proof of a working Sylius 2 admin. Complete that template migration before adopting this combination.
+The integration supports two admin interfaces:
+
+| Sylius version | Admin interface | CMS admin templates |
+|---|---|---|
+| 1.x | Semantic UI and template events | Semantic UI overrides in `templates/bundles/` |
+| 2.x | Bootstrap 5 (Tabler) and Twig Hooks | Sylius 2 layout in `templates/sylius2/bundles/`, around the Bootstrap 5 CMS pages |
+
+The bundle detects the Sylius version when the container is built and registers the matching templates. The detected value is in the `sfs_cms_sylius.admin_ui` parameter (`sylius1` or `sylius2`) and in the `sfs_cms_sylius_bundle.admin_ui` Twig global. With the Sylius 2 admin, the bundle also sets the `sfs_components_theme` Twig global to `bootstrap5`.
 
 Start with a working Sylius installation and administrator account. If you need a new shop, install a compatible `sylius/sylius-standard` project and follow [Sylius' installation instructions](https://docs.sylius.com/getting-started-with-sylius). Complete its database installation before adding the CMS.
 
@@ -49,12 +55,15 @@ composer config prefer-stable true
 composer require softspring/cms-bundle:6.1.*@dev softspring/cms-sylius-bundle:6.1.*@dev softspring/collection-form-type:6.1.*@dev -W
 ```
 
-Accept and review the Flex recipes. Check that `config/bundles.php` registers the integration and collection assets bundle; add these entries if missing:
+Accept and review the Flex recipes. Check that `config/bundles.php` registers the integration, the collection assets bundle and the time-ago bundle; add these entries if missing:
 
 ```php
 Softspring\CmsSyliusBundle\SfsCmsSyliusBundle::class => ['all' => true],
 Softspring\Component\CollectionFormType\SfsCollectionFormTypeBundle::class => ['all' => true],
+Softspring\TimeAgoBundle\SfsTimeAgoBundle::class => ['all' => true],
 ```
+
+The media administration uses the `time_ago` Twig filter of `softspring/time-ago-bundle`. Without this bundle, the media list fails with `Unknown "time_ago" filter`.
 
 The integration adds CMS menu entries automatically. Do not duplicate them in a separate hand-built sidebar configuration.
 
@@ -203,7 +212,82 @@ site:
 
 Keep editorial page paths distinct from existing shop routes. Configure the deployed host and HTTPS behavior before using the site outside local development.
 
-## 6. Build and open the admin {#install-assets}
+## 6. Add the CMS admin assets {#admin-assets}
+
+The CMS admin layout loads the Encore entry `admin-entry-cms` when it exists. On Sylius 1, it also loads `admin-entry-cms-content` on the content editor pages.
+
+With the Sylius 2 admin, create one entry with the standard CMS admin scripts. The Sylius 2 admin uses Bootstrap 5, so the integration uses the same scripts as a standalone Armonic admin:
+
+```js
+// assets/admin/cms/entry-cms.js
+// Base URL for the TinyMCE files copied by the build.
+window.sfs_cms_tinymce_base_url = '/build/app/admin/tinymce';
+
+import '@softspring/cms-bundle/scripts/admin-cms';
+import '@softspring/cms-sections-plugin/scripts/admin-cms';
+import '@softspring/cms-translation-plugin/scripts/admin-translations';
+import '@softspring/cms-module-collection/modules';
+import '@softspring/translatable-bundle/scripts/auto-translate';
+
+import '@softspring/cms-bundle/styles/admin-cms.scss';
+import '@softspring/media-bundle/styles/media-type.scss';
+```
+
+Import only the plugins that the application installs. The CMS scripts import each other with the `@softspring/<package>/...` prefix. Resolve this prefix to the `assets/` directory of each Composer package, for example with Webpack aliases:
+
+```js
+// webpack.config.mjs, in the application admin build
+Encore.addAliases(Object.fromEntries(
+    ['cms-bundle', 'cms-sections-plugin', 'cms-translation-plugin', 'cms-module-collection', 'media-bundle', 'translatable-bundle', 'collection-form-type', 'polymorphic-form-type']
+        .map((name) => [`@softspring/${name}`, path.resolve(__dirname, `vendor/softspring/${name}/assets`)])
+));
+```
+
+A symbolic link from `node_modules/@softspring/<package>` to `vendor/softspring/<package>/assets` also works. Add the entry and copy the TinyMCE files in the admin build of the application:
+
+```js
+// webpack.config.mjs, in the application admin build
+Encore
+    .addEntry('admin-entry-cms', './assets/admin/cms/entry-cms.js')
+    .copyFiles({ from: './node_modules/tinymce', to: 'tinymce/[path][name].[ext]', pattern: /\.(js|css|json)$/ })
+;
+```
+
+The layout looks for the entry in the Encore build named `admin`. The Sylius 2.3 template puts the application admin entries in the `app.admin` build. In that case, set the build name in a Twig global:
+
+<!-- config-tabs:start -->
+
+```yaml
+# config/packages/twig.yaml
+twig:
+    globals:
+        sfs_cms_sylius_encore_build: 'app.admin'
+```
+
+```php
+<?php
+
+// config/packages/twig.php
+namespace Symfony\Component\DependencyInjection\Loader\Configurator;
+
+return static function (ContainerConfigurator $container): void {
+    $container->extension('twig', [
+        'globals' => [
+            'sfs_cms_sylius_encore_build' => 'app.admin',
+        ],
+    ]);
+};
+```
+
+<!-- config-tabs:end -->
+
+The Sylius 2 admin exposes its Bootstrap instance as `window.bootstrap`. The CMS scripts use that instance and do not load a second copy. A second copy registers the Bootstrap data API again: modals open twice or keep their backdrop.
+
+On Sylius 1, keep the entries that the application already has. The scripts of `softspring/cms-sylius-bundle` (`@softspring/cms-sylius-bundle/scripts/admin-cms` and `admin-cms-content-edit`) are a reduced set for the Semantic UI admin. You can also import `@softspring/cms-bundle/scripts/admin-cms` there when the admin loads the Bootstrap 5 styles of the CMS.
+
+The content editor and the media selector need the npm packages that `softspring/cms-bundle` declares: `bootstrap`, `tinymce` and `jsondiffpatch`. The versions diff page loads `jsondiffpatch` only when it opens, but Webpack Encore needs the package to build the entry.
+
+## 7. Build and open the admin {#install-assets}
 
 ```bash
 npm install
@@ -212,9 +296,9 @@ php bin/console cache:clear
 symfony server:start -d
 ```
 
-Open the URL printed by Symfony CLI and sign in through **`/admin/login`** using your existing Sylius administrator. The example imports register CMS pages under **`/admin/cms/pages/`**.
+Open the URL printed by Symfony CLI and sign in through **`/admin/login`** using your existing Sylius administrator. The example imports register CMS pages under **`/admin/cms/pages/`**. The **CMS** group of the admin sidebar links to pages, routes, blocks, menus and media.
 
-On the tested Sylius 2.3 installation, opening that URL fails with `Unknown "sylius_template_event" function` in the CMS admin layout. Database migration success does not remove this template incompatibility. Keep the integration out of a working shop until its admin templates and assets have been adapted and the editorial workflow has been exercised.
+With the Sylius 2 admin, the menu uses Tabler icons. The bundle converts the Semantic UI icon names it knows. To set the icon of a content type, use a Tabler name in its configuration, for example `meta.sylius.icon: 'tabler:cube'`.
 
 
 Create a page, open its content editor, add a module, and preview the result. Then [configure layouts and modules](../configuration/overview.md) for the editorial pages your shop needs.
@@ -223,7 +307,7 @@ Create a page, open its content editor, add a module, and preview the result. Th
 
 ### Twig reports a duplicate StringLoaderExtension {#duplicate-string-loader}
 
-If both integrations register the string loader, merge this definition into the existing `services` configuration:
+The Sylius 2 admin registers `Twig\Extension\StringLoaderExtension`. From `softspring/cms-bundle` 6.1, the CMS does not register its own copy when another service registers it. With an older CMS version, merge this definition into the existing `services` configuration:
 
 <!-- config-tabs:start -->
 
